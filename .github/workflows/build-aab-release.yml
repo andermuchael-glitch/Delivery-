@@ -148,7 +148,7 @@ jobs:
                            .replace("=", "\\="))
 
           Path("keystore.properties").write_text("\n".join([
-              "storeFile=entrega365-upload.jks",
+              "storeFile=../entrega365-upload.jks",
               "storePassword=" + esc(os.environ["KEYSTORE_PASSWORD"]),
               "keyAlias=" + esc(os.environ["KEY_ALIAS"]),
               "keyPassword=" + esc(os.environ["KEY_PASSWORD"])
