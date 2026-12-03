@@ -125,6 +125,16 @@ jobs:
           printf '%s' "$KEYSTORE_B64" | base64 --decode > entrega365-upload.jks
           test -s entrega365-upload.jks
 
+      - name: Validar leitura da chave com senha do Secret
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        working-directory: android
+        run: |
+          echo "Validando keystore e alias sem revelar a senha..."
+          keytool -list -keystore entrega365-upload.jks -storetype PKCS12 -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" >/dev/null
+          echo "Keystore, senha e alias validados."
+
       - name: Configurar assinatura Release
         env:
           KEYSTORE_PASSWORD: \${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
