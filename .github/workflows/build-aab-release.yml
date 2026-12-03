@@ -134,56 +134,73 @@ jobs:
         run: |
           python3 - <<'PY'
           import os
+          import re
           from pathlib import Path
 
-          p = Path("keystore.properties")
-          p.write_text(
-              "storeFile=entrega365-upload.jks\\n"
-              f"storePassword={os.environ['KEYSTORE_PASSWORD']}\\n"
-              f"keyAlias={os.environ['KEY_ALIAS']}\\n"
-              f"keyPassword={os.environ['KEY_PASSWORD']}\\n"
-          )
-
           build = Path("app/build.gradle")
-          s = build.read_text()
+          if not build.exists():
+              raise SystemExit("Não foi encontrado android/app/build.gradle")
 
-          header = '''def releaseKeystorePropertiesFile = rootProject.file("keystore.properties")
-          def releaseKeystoreProperties = new Properties()
-          if (releaseKeystorePropertiesFile.exists()) {
-              releaseKeystoreProperties.load(new FileInputStream(releaseKeystorePropertiesFile))
-          }
+          source = build.read_text()
+          props = Path("keystore.properties")
 
-          '''
+          # Escreve propriedades Java com escape seguro e quebras de linha reais.
+          def esc(value):
+              return (value.replace("\\\\", "\\\\\\\\")
+                           .replace("\\n", "\\\\n")
+                           .replace("\\r", "\\\\r")
+                           .replace(":", "\\\\:")
+                           .replace("=", "\\\\="))
 
-          if "releaseKeystorePropertiesFile" not in s:
-              s = header + s
-
-          signing = '''    signingConfigs {
-              release {
-                  if (releaseKeystorePropertiesFile.exists()) {
-                      storeFile file(releaseKeystoreProperties["storeFile"])
-                      storePassword releaseKeystoreProperties["storePassword"]
-                      keyAlias releaseKeystoreProperties["keyAlias"]
-                      keyPassword releaseKeystoreProperties["keyPassword"]
-                  }
-              }
-          }
-
-          '''
-
-          if "signingConfigs {" not in s:
-              s = s.replace("android {\\n", "android {\\n" + signing, 1)
-
-          s = s.replace(
-              "buildTypes {\\n        release {\\n",
-              "buildTypes {\\n        release {\\n            signingConfig signingConfigs.release\\n",
-              1
+          props.write_text(
+              "storeFile=entrega365-upload.jks\\n"
+              + "storePassword=" + esc(os.environ["KEYSTORE_PASSWORD"]) + "\\n"
+              + "keyAlias=" + esc(os.environ["KEY_ALIAS"]) + "\\n"
+              + "keyPassword=" + esc(os.environ["KEY_PASSWORD"]) + "\\n"
           )
 
-          build.write_text(s)
+          header = (
+              'def releaseKeystorePropertiesFile = rootProject.file("keystore.properties")\\n'
+              'def releaseKeystoreProperties = new Properties()\\n'
+              'if (releaseKeystorePropertiesFile.exists()) {\\n'
+              '    releaseKeystoreProperties.load(new FileInputStream(releaseKeystorePropertiesFile))\\n'
+              '}\\n\\n'
+          )
+          if "releaseKeystorePropertiesFile" not in source:
+              source = header + source
+
+          signing = (
+              '    signingConfigs {\\n'
+              '        release {\\n'
+              '            storeFile file(releaseKeystoreProperties["storeFile"])\\n'
+              '            storePassword releaseKeystoreProperties["storePassword"]\\n'
+              '            keyAlias releaseKeystoreProperties["keyAlias"]\\n'
+              '            keyPassword releaseKeystoreProperties["keyPassword"]\\n'
+              '        }\\n'
+              '    }\\n\\n'
+          )
+          if "signingConfigs" not in source:
+              source, count = re.subn(r'(?m)^android\\s*\\{', lambda m: m.group(0) + "\\n" + signing, source, count=1)
+              if count != 1:
+                  raise SystemExit("Não foi possível localizar o bloco android { no build.gradle")
+
+          if not re.search(r'signingConfig\\s+signingConfigs\\.release', source):
+              pattern = r'(?m)^(\\s*)release\\s*\\{'
+              match = re.search(pattern, source)
+              if not match:
+                  raise SystemExit("Não foi possível localizar release { em app/build.gradle")
+              insert_at = match.end()
+              source = source[:insert_at] + "\\n            signingConfig signingConfigs.release" + source[insert_at:]
+
+          build.write_text(source)
+          print("Configuração de assinatura Release inserida e validada.")
+          print("Arquivo keystore.properties criado.")
           PY
 
-          grep -nE 'signingConfigs|signingConfig|storeFile|keyAlias' app/build.gradle
+          grep -nE 'signingConfigs|signingConfig|storeFile|keyAlias' app/build.gradle || {
+            echo "::error::A configuração de assinatura não foi encontrada no Gradle."
+            exit 1
+          }
 
       - name: Gerar AAB Release
         working-directory: android
