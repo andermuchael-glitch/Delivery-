@@ -138,11 +138,7 @@ jobs:
           from pathlib import Path
 
           build = Path("app/build.gradle")
-          if not build.exists():
-              raise SystemExit("Não foi encontrado android/app/build.gradle")
-
           source = build.read_text()
-          props = Path("keystore.properties")
 
           def esc(value):
               return (value.replace("\\", "\\\\")
@@ -151,7 +147,7 @@ jobs:
                            .replace(":", "\\:")
                            .replace("=", "\\="))
 
-          props.write_text("\n".join([
+          Path("keystore.properties").write_text("\n".join([
               "storeFile=entrega365-upload.jks",
               "storePassword=" + esc(os.environ["KEYSTORE_PASSWORD"]),
               "keyAlias=" + esc(os.environ["KEY_ALIAS"]),
@@ -178,24 +174,30 @@ jobs:
               }
 
           """
-          if "signingConfigs" not in source:
-              source, count = re.subn(r'(?m)^android\s*\{', lambda m: m.group(0) + "\n" + signing, source, count=1)
-              if count != 1:
-                  raise SystemExit("Não foi possível localizar o bloco android { no build.gradle")
+          if not re.search(r'(?m)^\s*signingConfigs\s*\{', source):
+              android_match = re.search(r'(?m)^android\s*\{', source)
+              if not android_match:
+                  raise SystemExit("Bloco android { não encontrado.")
+              source = source[:android_match.end()] + "\n" + signing + source[android_match.end():]
 
-          if not re.search(r'signingConfig\s+signingConfigs\.release', source):
-              match = re.search(r'(?m)^(\s*)release\s*\{', source)
-              if not match:
-                  raise SystemExit("Não foi possível localizar release { em app/build.gradle")
-              source = source[:match.end()] + "\n            signingConfig signingConfigs.release" + source[match.end():]
+          build_types = re.search(r'(?m)^(\s*)buildTypes\s*\{', source)
+          if not build_types:
+              raise SystemExit("Bloco buildTypes { não encontrado.")
+          release_match = re.search(r'(?m)^(\s*)release\s*\{', source[build_types.end():])
+          if not release_match:
+              raise SystemExit("Bloco release { dentro de buildTypes não encontrado.")
+          release_start = build_types.end() + release_match.end()
+          release_tail = source[release_start:]
+          # A assinatura deve ficar dentro de buildTypes.release, não dentro de signingConfigs.release.
+          if not re.search(r'(?m)^\s*signingConfig\s+signingConfigs\.release\b', release_tail.split("\n        }", 1)[0]):
+              source = source[:release_start] + "\n            signingConfig signingConfigs.release" + source[release_start:]
 
           build.write_text(source)
-          print("Configuração de assinatura Release inserida e validada.")
-          print("Arquivo keystore.properties criado.")
+          print("Assinatura configurada dentro de android > buildTypes > release.")
           PY
 
           grep -nE 'signingConfigs|signingConfig|storeFile|keyAlias' app/build.gradle || {
-            echo "::error::A configuração de assinatura não foi encontrada no Gradle."
+            echo "::error::A configuração de assinatura não foi encontrada."
             exit 1
           }
 
